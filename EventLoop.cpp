@@ -1,15 +1,19 @@
 #include "EventLoop.h"
 #include <assert.h>
 #include <sys/socket.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <vector>
 #include "SelectDispatcher.h"
 #include "PollDispatcher.h"
 #include "EpollDispatcher.h"
+#include "TcpConnection.h"
+#include "Log.h"
 
 namespace
 {
@@ -59,10 +63,39 @@ EventLoop::EventLoop(const string threadName)
 #endif
     // channel 添加到任务队列
     addTask(channel, ElemType::ADD);
+
+    // 创建空闲超时扫描的 timerfd
+    m_timerFd = -1;
+    m_timerChannel = nullptr;
+    setupIdleTimer();
 }
 
 EventLoop::~EventLoop()
 {
+}
+
+void EventLoop::setupIdleTimer()
+{
+    m_timerFd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (m_timerFd == -1)
+    {
+        perror("timerfd_create");
+        return;
+    }
+    struct itimerspec its;
+    memset(&its, 0, sizeof(its));
+    its.it_value.tv_sec = kTimerInterval;      // 首次触发
+    its.it_interval.tv_sec = kTimerInterval;   // 周期触发
+    if (timerfd_settime(m_timerFd, 0, &its, nullptr) == -1)
+    {
+        perror("timerfd_settime");
+        close(m_timerFd);
+        m_timerFd = -1;
+        return;
+    }
+    m_timerChannel = new Channel(m_timerFd, FDEvent::ReadEvent,
+        handleTimerRead, nullptr, nullptr, this);
+    addTask(m_timerChannel, ElemType::ADD);
 }
 
 int EventLoop::run()
@@ -278,4 +311,82 @@ int EventLoop::readMessage()
         break;
     }
     return 0;
+}
+
+int EventLoop::handleTimerRead(void* arg)
+{
+    EventLoop* loop = static_cast<EventLoop*>(arg);
+    if (loop == nullptr)
+    {
+        return -1;
+    }
+    // 必须读掉 timerfd 的计数值, 否则会一直有读事件
+    uint64_t exp = 0;
+    while (true)
+    {
+        ssize_t n = read(loop->m_timerFd, &exp, sizeof(exp));
+        if (n == sizeof(exp))
+        {
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        break;
+    }
+    loop->checkIdleConnections();
+    return 0;
+}
+
+void EventLoop::registerConnection(TcpConnection* conn)
+{
+    if (conn == nullptr)
+    {
+        return;
+    }
+    int fd = conn->getSocket();
+    if (fd < 0)
+    {
+        return;
+    }
+    lock_guard<mutex> lk(m_connsMutex);
+    m_conns[fd] = conn;
+}
+
+void EventLoop::unregisterConnection(int fd)
+{
+    if (fd < 0)
+    {
+        return;
+    }
+    lock_guard<mutex> lk(m_connsMutex);
+    m_conns.erase(fd);
+}
+
+void EventLoop::checkIdleConnections()
+{
+    time_t now = time(nullptr);
+    std::vector<TcpConnection*> idleConns;
+    {
+        lock_guard<mutex> lk(m_connsMutex);
+        for (auto& kv : m_conns)
+        {
+            TcpConnection* conn = kv.second;
+            if (conn == nullptr)
+            {
+                continue;
+            }
+            if (now - conn->getLastActive() >= kIdleSeconds)
+            {
+                idleConns.push_back(conn);
+            }
+        }
+    }
+    // 在锁外执行关闭, 避免在析构中回调 unregisterConnection 时重入获锁
+    for (TcpConnection* conn : idleConns)
+    {
+        Debug("空闲超时, 主动关闭连接: %s", conn->getName().c_str());
+        conn->closeConnection();
+    }
 }

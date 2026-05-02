@@ -139,9 +139,11 @@ bool HttpRequest::parseRequestHeader(Buffer* readBuf)
     return false;
 }
 
-bool HttpRequest::parseHttpRequest(Buffer* readBuf, HttpResponse* response, Buffer* sendBuf, int socket)
+bool HttpRequest::parseHttpRequest(Buffer* readBuf, HttpResponse* response,
+                                   Buffer* sendBuf, int socket, bool& outKeepAlive)
 {
     bool flag = true;
+    outKeepAlive = false;
     while (m_curState != PrecessState::ParseReqDone)
     {
         switch (m_curState)
@@ -159,19 +161,45 @@ bool HttpRequest::parseHttpRequest(Buffer* readBuf, HttpResponse* response, Buff
         }
         if (!flag)
         {
-            return flag;
+            // 数据不完整, 需要等待下一次读事件继续解析
+            return false;
         }
         // 判断是否解析完毕了, 如果完毕了, 需要准备回复的数据
         if (m_curState == PrecessState::ParseReqDone)
         {
+            // 先基于已解析的 headers/version 判定 keep-alive
+            outKeepAlive = isKeepAlive();
             // 1. 根据解析出的原始数据, 对客户端的请求做出处理
             processHttpRequest(response);
             // 2. 组织响应数据并发送给客户端
-            response->prepareMsg(sendBuf, socket);
+            response->prepareMsg(sendBuf, socket, outKeepAlive);
         }
     }
-    m_curState = PrecessState::ParseReqLine;   // 状态还原, 保证还能继续处理第二条及以后的请求
-    return flag;
+    // 状态机和 headers 的清理交由调用方显式调用 reset(), 便于其查询 keep-alive 等信息
+    return true;
+}
+
+bool HttpRequest::isKeepAlive()
+{
+    // 读取 Connection 请求头
+    string conn = getHeader("Connection");
+    if (conn.empty())
+    {
+        conn = getHeader("connection");
+    }
+    if (!conn.empty())
+    {
+        if (strcasecmp(conn.c_str(), "keep-alive") == 0)
+        {
+            return true;
+        }
+        if (strcasecmp(conn.c_str(), "close") == 0)
+        {
+            return false;
+        }
+    }
+    // 无显式 Connection 头时, HTTP/1.1 默认 keep-alive, HTTP/1.0 默认 close
+    return m_version == "HTTP/1.1";
 }
 
 bool HttpRequest::processHttpRequest(HttpResponse* response)

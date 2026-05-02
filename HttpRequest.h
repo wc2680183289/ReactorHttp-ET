@@ -29,10 +29,14 @@ public:
     bool parseRequestLine(Buffer* readBuf);
     // 解析请求头
     bool parseRequestHeader(Buffer* readBuf);
-    // 解析http请求协议
-    bool parseHttpRequest(Buffer* readBuf, HttpResponse* response, Buffer* sendBuf, int socket);
+    // 解析http请求协议: 成功解析并处理完一条完整请求返回 true,
+    // 数据不完整返回 false. 成功时通过 outKeepAlive 返回是否为长连接.
+    bool parseHttpRequest(Buffer* readBuf, HttpResponse* response,
+                          Buffer* sendBuf, int socket, bool& outKeepAlive);
     // 处理http请求协议
     bool processHttpRequest(HttpResponse* response);
+    // 根据请求头 Connection 和 HTTP 版本判定是否保持长连接
+    bool isKeepAlive();
     // 解码字符串
     string decodeMsg(string from);
     const string getFileType(const string name);

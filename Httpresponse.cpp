@@ -25,8 +25,10 @@ void HttpResponse::addHeader(const string key, const string value)
     m_headers.insert(make_pair(key, value));
 }
 
-void HttpResponse::prepareMsg(Buffer* sendBuf, int socket)
+void HttpResponse::prepareMsg(Buffer* sendBuf, int socket, bool keepAlive)
 {
+    // 根据长连接标志添加 Connection 响应头 (会覆盖之前可能添加过的值)
+    m_headers["Connection"] = keepAlive ? "keep-alive" : "close";
     // 状态行
     char tmp[1024] = { 0 };
     int code = static_cast<int>(m_statusCode);
@@ -45,5 +47,16 @@ void HttpResponse::prepareMsg(Buffer* sendBuf, int socket)
 #endif
 
     // 回复的数据
-    sendDataFunc(m_fileName, sendBuf, socket);
+    if (sendDataFunc)
+    {
+        sendDataFunc(m_fileName, sendBuf, socket);
+    }
+}
+
+void HttpResponse::reset()
+{
+    m_statusCode = StatusCode::Unknown;
+    m_headers.clear();
+    m_fileName = string();
+    sendDataFunc = nullptr;
 }

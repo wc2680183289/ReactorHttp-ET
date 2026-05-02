@@ -5,7 +5,10 @@
 #include <queue>
 #include <map>
 #include <mutex>
+#include <ctime>
 using namespace std;
+
+class TcpConnection;
 
 // 处理该节点中的channel的方式
 enum class ElemType:char{ADD, DELETE, MODIFY};
@@ -38,6 +41,9 @@ public:
     // 释放channel
     int freeChannel(Channel* channel);
     int readMessage();
+    // 连接注册表管理 (用于空闲连接超时扫描)
+    void registerConnection(TcpConnection* conn);
+    void unregisterConnection(int fd);
     // 返回线程ID
     inline thread::id getThreadID()
     {
@@ -48,9 +54,15 @@ public:
         return m_threadName;
     }
     static int readLocalMessage(void* arg);
+    // timerfd 读事件回调
+    static int handleTimerRead(void* arg);
 
 private:
     void taskWakeup();
+    // 创建 timerfd 并将其挂载到事件循环
+    void setupIdleTimer();
+    // 扫描并关闭空闲超时的连接
+    void checkIdleConnections();
 
 private:
     bool m_isQuit;
@@ -65,6 +77,14 @@ private:
     string m_threadName;
     mutex m_mutex;
     int m_socketPair[2];  // 存储本地通信的fd 通过socketpair 初始化
+
+    // 空闲连接超时断开 - timerfd + 连接注册表
+    int m_timerFd;
+    Channel* m_timerChannel;
+    map<int, TcpConnection*> m_conns;
+    mutex m_connsMutex;
+    static constexpr int kIdleSeconds = 30;     // 空闲超时阈值 (秒)
+    static constexpr int kTimerInterval = 5;    // 定时器扫描间隔 (秒)
 };
 
 

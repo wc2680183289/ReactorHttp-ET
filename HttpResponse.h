@@ -24,8 +24,10 @@ public:
     function<void(const string, struct Buffer*, int)> sendDataFunc;
     // 添加响应头
     void addHeader(const string key, const string value);
-    // 组织http响应数据
-    void prepareMsg(Buffer* sendBuf, int socket);
+    // 组织http响应数据; keepAlive 指示本次响应是否保持长连接
+    void prepareMsg(Buffer* sendBuf, int socket, bool keepAlive = false);
+    // 复用 HttpResponse 对象时需要清理上一次的状态
+    void reset();
     inline void setFileName(string name)
     {
         m_fileName = name;
