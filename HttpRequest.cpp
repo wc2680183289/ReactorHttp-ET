@@ -353,7 +353,6 @@ void HttpRequest::sendFile(string fileName, Buffer* sendBuf, int cfd)
     if (fd < 0)
     {
         perror("open");
-        // 文件打开失败时兜底返回最小 404 页面，避免进程因为断言退出
         const char* fallback =
             "<html><head><title>404 Not Found</title></head>"
             "<body><h1>404 Not Found</h1></body></html>";

@@ -7,7 +7,7 @@
 #include "EpollDispatcher.h"
 
 #ifndef REACTOR_USE_EPOLL_ET
-#define REACTOR_USE_EPOLL_ET 0
+#define REACTOR_USE_EPOLL_ET 1
 #endif
 
 EpollDispatcher::EpollDispatcher(EventLoop* evloop) : Dispatcher(evloop)

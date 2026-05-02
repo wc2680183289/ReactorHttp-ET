@@ -1,0 +1,21 @@
+# Build artifacts
+bin/
+obj/
+*.o
+*.out
+*.exe
+
+# Downloaded / external resources
+BaiduNetdiskDownload/
+
+# C/C++ editor & toolchain temp files
+*.swp
+*.swo
+.vscode/
+.idea/
+.cache/
+compile_commands.json
+
+# OS
+.DS_Store
+Thumbs.db
